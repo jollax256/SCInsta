@@ -722,6 +722,61 @@ static id sciGetReelMedia(id cell) {
     return nil;
 }
 
+// Read an object ivar only if it holds an IGMedia.
+// Swift ivars have no type encoding, so only skip ones that declare a non-object type.
+static id sciMediaFromIvar(id obj, const char *name) {
+    Class mediaClass = NSClassFromString(@"IGMedia");
+    if (!obj || !mediaClass) return nil;
+
+    Ivar ivar = class_getInstanceVariable(object_getClass(obj), name);
+    if (!ivar) return nil;
+
+    const char *type = ivar_getTypeEncoding(ivar);
+    if (type && type[0] != '\0' && type[0] != '@') return nil;
+
+    id value = object_getIvar(obj, ivar);
+    return [value isKindOfClass:mediaClass] ? value : nil;
+}
+
+static id sciObjectFromSelector(id obj, NSString *selName) {
+    SEL sel = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:sel]) return nil;
+    @try {
+        return ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+    } @catch (...) {}
+    return nil;
+}
+
+// Newer Instagram versions no longer expose .video on the reel cell. Where the IGMedia lives:
+//   before v452: _mediaPassthrough
+//   v452+:       mediaPassthrough (cell rewritten in Swift, underscore dropped)
+//   v455+:       videoAccess
+// Only ever returns an IGMedia. sciGetReelMedia (above) still covers older versions.
+static id sciGetModernReelMedia(id cell) {
+    if (!cell) return nil;
+
+    const char *ivarNames[] = { "videoAccess", "mediaPassthrough", "_mediaPassthrough" };
+    for (const char *name : ivarNames) {
+        id media = sciMediaFromIvar(cell, name);
+        if (media) {
+            NSLog(@"[SCInsta] sciGetModernReelMedia: found via ivar %s", name);
+            return media;
+        }
+    }
+
+    // In case the ivars get renamed again: the cell's controllers also expose the media
+    Class mediaClass = NSClassFromString(@"IGMedia");
+    for (NSString *owner in @[@"overlayController", @"delegate"]) {
+        id media = sciObjectFromSelector(sciObjectFromSelector(cell, owner), @"media");
+        if (mediaClass && [media isKindOfClass:mediaClass]) {
+            NSLog(@"[SCInsta] sciGetModernReelMedia: found via %@.media", owner);
+            return media;
+        }
+    }
+
+    return nil;
+}
+
 %hook IGSundialViewerVideoCell
 - (void)didMoveToSuperview {
     %orig;
@@ -736,9 +791,17 @@ static id sciGetReelMedia(id cell) {
     if (sender.state != UIGestureRecognizerStateBegan) return;
 
     @try {
-        id media = sciGetReelMedia(self);
         NSString *diag = nil;
-        NSURL *videoUrl = sciGetVideoURL(media, self, &diag);
+
+        // 1. Newer Instagram versions
+        NSURL *videoUrl = [SCIUtils getVideoUrlForMedia:sciGetModernReelMedia(self)];
+
+        // 2. Original lookup, kept for older versions (or if Instagram changes back)
+        if (!videoUrl) {
+            videoUrl = sciGetVideoURL(sciGetReelMedia(self), self, &diag);
+        }
+
+        // 3. Last resort: export from the active player
         if (!videoUrl) {
             NSLog(@"[SCInsta] Reel: no direct URL, trying export. Diag: %@", diag ?: @"none");
             initDownloaders();

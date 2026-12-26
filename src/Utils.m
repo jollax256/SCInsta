@@ -142,6 +142,31 @@
 
     return [SCIUtils getPhotoUrl:photo];
 }
+// Picks the largest entry from a list of video versions (dictionaries or model objects)
+static NSURL *sciBestURLFromVideoVersions(id versions) {
+    if ([versions isKindOfClass:[NSSet class]]) versions = [(NSSet *)versions allObjects];
+    if (![versions isKindOfClass:[NSArray class]]) return nil;
+
+    NSURL *bestUrl = nil;
+    double bestArea = -1;
+    for (id version in (NSArray *)versions) {
+        @try {
+            // Note: valueForKey: throws on model objects missing the key, skipping that entry
+            id rawUrl = [version valueForKey:@"url"];
+            NSURL *url = [rawUrl isKindOfClass:[NSURL class]] ? rawUrl
+                       : ([rawUrl isKindOfClass:[NSString class]] && [rawUrl length] ? [NSURL URLWithString:rawUrl] : nil);
+            if (!url) continue;
+
+            id width = [version valueForKey:@"width"];
+            id height = [version valueForKey:@"height"];
+            double area = ([width respondsToSelector:@selector(doubleValue)] ? [width doubleValue] : 0)
+                        * ([height respondsToSelector:@selector(doubleValue)] ? [height doubleValue] : 0);
+            if (area > bestArea) { bestArea = area; bestUrl = url; }
+        } @catch (NSException *e) { /* continue */ }
+    }
+    return bestUrl;
+}
+
 + (NSURL *)getVideoUrl:(IGVideo *)video {
     if (!video) return nil;
 
@@ -174,6 +199,15 @@
         }
     } @catch (NSException *e) {
         NSLog(@"[SCInsta] getVideoUrl _videoVersionDictionaries exception: %@", e);
+    }
+
+    // ── 0b. Other names for the versions list in newer IG versions ──
+    for (NSString *key in @[@"videoVersions", @"videoVersionDictionaries"]) {
+        @try {
+            // Note: valueForKey: checks both the getter and the ivar (with or without underscore)
+            NSURL *url = sciBestURLFromVideoVersions([video valueForKey:key]);
+            if (url) return url;
+        } @catch (NSException *e) { /* continue */ }
     }
 
     @try {
@@ -236,11 +270,22 @@
     if (!media) return nil;
 
     @try {
-        IGVideo *video = media.video;
-        if (!video) return nil;
-        return [SCIUtils getVideoUrl:video];
+        if ([media respondsToSelector:@selector(video)]) {
+            NSURL *url = [SCIUtils getVideoUrl:media.video];
+            if (url) return url;
+        }
     } @catch (NSException *e) {
         NSLog(@"[SCInsta] getVideoUrlForMedia exception: %@", e);
+    }
+
+    // Fallback: raw API response fields stored on the media object
+    @try {
+        id fieldCache = [SCIUtils getIvarForObj:media name:"_fieldCache"];
+        if ([fieldCache isKindOfClass:[NSDictionary class]]) {
+            return sciBestURLFromVideoVersions(fieldCache[@"video_versions"]);
+        }
+    } @catch (NSException *e) {
+        NSLog(@"[SCInsta] getVideoUrlForMedia field cache exception: %@", e);
     }
     return nil;
 }
