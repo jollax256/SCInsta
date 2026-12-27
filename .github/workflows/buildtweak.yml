@@ -25,7 +25,15 @@ jobs:
                 submodules: recursive
 
             - name: Install Dependencies
-              run: brew install ldid dpkg make
+              # Homebrew has no Intel bottles for ldid/dpkg and would compile them (and their
+              # dependencies) from source. Theos packages debs with its bundled dm.pl instead of dpkg.
+              run: |
+                brew install make
+                mkdir -p "$RUNNER_TEMP/bin"
+                curl -fL --retry 3 -o "$RUNNER_TEMP/bin/ldid" https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64
+                echo "d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6  $RUNNER_TEMP/bin/ldid" | shasum -a 256 -c -
+                chmod +x "$RUNNER_TEMP/bin/ldid"
+                echo "$RUNNER_TEMP/bin" >> $GITHUB_PATH
 
             - name: Set PATH environment variable
               run: echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH 
@@ -91,6 +99,8 @@ jobs:
                 
               env:
                 THEOS: ${{ github.workspace }}/theos
+                # The default (lzma) needs xz, which is not preinstalled on the runner
+                THEOS_PLATFORM_DEB_COMPRESSION_TYPE: gzip
 
             - name: Rename deb to include version info
               run: |
