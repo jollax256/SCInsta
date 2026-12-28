@@ -151,8 +151,11 @@ static NSURL *sciBestURLFromVideoVersions(id versions) {
     double bestArea = -1;
     for (id version in (NSArray *)versions) {
         @try {
-            // Note: valueForKey: throws on model objects missing the key, skipping that entry
-            id rawUrl = [version valueForKey:@"url"];
+            // Dictionaries use "url", model objects (IGAPIVideoVersion) use urlString
+            NSString *urlKey = ![version isKindOfClass:[NSDictionary class]] && [version respondsToSelector:@selector(urlString)]
+                             ? @"urlString" : @"url";
+            // Note: valueForKey: throws on objects missing the key, skipping that entry
+            id rawUrl = [version valueForKey:urlKey];
             NSURL *url = [rawUrl isKindOfClass:[NSURL class]] ? rawUrl
                        : ([rawUrl isKindOfClass:[NSString class]] && [rawUrl length] ? [NSURL URLWithString:rawUrl] : nil);
             if (!url) continue;

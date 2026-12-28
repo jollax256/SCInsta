@@ -1,0 +1,5 @@
+# Never commit the Instagram app, build tools or build output
+*.ipa
+.tools/
+.work/
+build.log
